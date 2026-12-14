@@ -1,98 +1,112 @@
 import SwiftUI
-#if os(iOS)
 import UIKit
-#endif
-
-// Change this fraction to adjust the tab bar's width relative to the screen.
-private let tabBarWidthFraction: CGFloat = 1.00
 
 struct ContentView: View {
+    @State private var session = ProfileSession()
+
+    private struct AvatarSource: Equatable {
+        let accountID: String
+        let url: URL
+    }
+    @ObservedObject private var accent = AccentColorManager.shared
+    @State private var profileHovered = false
+    @State private var avatar: (source: AvatarSource, photo: UIImage, normal: UIImage, highlighted: UIImage)?
+    private var avatarSource: AvatarSource? {
+        guard let account = session.account, let picture = account.picture,
+              let url = URL(string: picture), url.scheme == "https" else { return nil }
+        return AvatarSource(accountID: account.id, url: url)
+    }
+
+    private enum Destination: Hashable { case home, explore, friends, profile, search }
+    @State private var selected = Destination.home
+    @State private var news = ExploreNews()
+    @State private var searchNews = false
+
+    private var selection: Binding<Destination> {
+        Binding(get: { selected }, set: { tab in
+            if tab != .search { searchNews = tab == .explore }
+            selected = tab
+        })
+    }
+
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") {
-                HomeView().compactPhoneTabBar()
+        TabView(selection: selection) {
+            Tab("Home", systemImage: "house", value: Destination.home) {
+                HomeView()
             }
 
-            Tab("Explore", systemImage: "safari") {
-                ExploreView().compactPhoneTabBar()
+            Tab("Explore", systemImage: "safari", value: Destination.explore) {
+                ExploreView()
             }
 
-            Tab("Friends", systemImage: "person.2") {
-                FriendsView().compactPhoneTabBar()
+            Tab("Friends", systemImage: "person.2", value: Destination.friends) {
+                FriendsView()
             }
 
-            Tab("Profile", systemImage: "person.crop.circle") {
-                ProfileView().compactPhoneTabBar()
+            Tab(value: Destination.profile) {
+                ProfileView()
+            } label: {
+                Label {
+                    Text("Profile")
+                } icon: {
+                    if let avatar, avatar.source == avatarSource {
+                        Image(uiImage: (profileHovered || selected == .profile) ? avatar.highlighted : avatar.normal)
+                            .renderingMode(.original)
+                    } else {
+                        Image(systemName: "person.crop.circle")
+                    }
+                }
+                .onHover { profileHovered = $0 }
+            }
+
+            Tab(value: Destination.search, role: .search) {
+                TabSearchView(searchNews: searchNews)
             }
         }
+        .tabViewSearchActivation(.searchTabSelection)
         .tabBarMinimizeBehavior(.onScrollDown)
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func compactPhoneTabBar() -> some View {
-        #if os(iOS)
-        background(TabBarSizing().frame(width: 0, height: 0))
-        #else
-        self
-        #endif
-    }
-}
-
-#if os(iOS)
-private struct TabBarSizing: UIViewControllerRepresentable {
-    func makeUIViewController(context: Context) -> SizingController { SizingController() }
-    func updateUIViewController(_ controller: SizingController, context: Context) {}
-
-    final class SizingController: UIViewController {
-        override func viewDidAppear(_ animated: Bool) {
-            super.viewDidAppear(animated)
-            installGuide()
-        }
-
-        override func viewDidLayoutSubviews() {
-            super.viewDidLayoutSubviews()
-            if view.window != nil { installGuide() }
-        }
-
-        private func installGuide() {
-            guard traitCollection.userInterfaceIdiom == .phone,
-                  let bar = tabBarController?.tabBar else { return }
-            if let guide = bar.subviews.compactMap({ $0 as? WidthGuide }).first {
-                guide.fitBar()
-                return
+        .environment(news)
+        .environment(session)
+        .onChange(of: accent.currentAccentColor) {
+            if let current = avatar {
+                avatar = (current.source, current.photo, current.normal, profileIcon(current.photo, ringColor: UIColor(accent.currentAccentColor)))
             }
-            let guide = WidthGuide(frame: bar.bounds)
-            guide.isUserInteractionEnabled = false
-            guide.accessibilityElementsHidden = true
-            guide.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-            bar.insertSubview(guide, at: 0)
-            guide.fitBar()
         }
+        .task(id: avatarSource) { await loadAvatar(avatarSource) }
+        .task { if session.account == nil { await session.restore() } }
     }
 
-    private final class WidthGuide: UIView {
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            fitBar()
-        }
+    private func loadAvatar(_ source: AvatarSource?) async {
+        avatar = nil
+        guard let source,
+              let (data, response) = try? await URLSession.shared.data(from: source.url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              !Task.isCancelled, source == avatarSource,
+              let photo = UIImage(data: data), min(photo.size.width, photo.size.height) > 0 else { return }
 
-        func fitBar() {
-            guard let bar = superview as? UITabBar, let host = bar.superview,
-                  bar.transform.isIdentity, !bar.isHidden else { return }
-            let available = host.bounds.width
-            let minimum = CGFloat(bar.items?.count ?? 4) * 56
-            guard available > 0, bar.bounds.width >= min(minimum, available) - 1 else { return }
-            let full = bar.traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-            let width = full ? available : min(available, max(minimum, available * tabBarWidthFraction))
-            let x = host.bounds.midX - width / 2
-            guard abs(bar.frame.width - width) > 0.5 || abs(bar.frame.minX - x) > 0.5 else { return }
-            bar.frame = CGRect(x: x, y: bar.frame.minY, width: width, height: bar.frame.height)
+        avatar = (source, photo, profileIcon(photo, ringColor: .white),
+                  profileIcon(photo, ringColor: UIColor(accent.currentAccentColor)))
+    }
+
+    private func profileIcon(_ photo: UIImage, ringColor: UIColor) -> UIImage {
+        // Tab bars use the image's intrinsic dimensions, so crop before supplying the label.
+        let side: CGFloat = 25
+        let scale = side / min(photo.size.width, photo.size.height)
+        let size = CGSize(width: photo.size.width * scale, height: photo.size.height * scale)
+        let bounds = CGRect(x: 0, y: 0, width: side, height: side)
+        let icon = UIGraphicsImageRenderer(size: bounds.size).image { _ in
+            UIBezierPath(ovalIn: bounds).addClip()
+            photo.draw(in: CGRect(x: (side - size.width) / 2, y: (side - size.height) / 2,
+                                  width: size.width, height: size.height))
+            let width: CGFloat = 1.5
+            let ring = UIBezierPath(ovalIn: bounds.insetBy(dx: width / 2, dy: width / 2))
+            ring.lineWidth = width
+            ringColor.setStroke()
+            ring.stroke()
         }
+        return icon.withRenderingMode(.alwaysOriginal)
     }
 }
-#endif
 
 #Preview {
     ContentView()

@@ -5,11 +5,13 @@ struct SteamCarousel: View {
     let top: CGFloat
     @Binding var coverColor: Color
     let gradient: Bool
+    @AppStorage("dynamicTrailerGradient") private var dynamicTrailerGradient = true
     var paused = false
     var openInfo: ((SteamGame) -> Void)? = nil
     var openTrailer: ((URL) -> Void)? = nil
     var muteTopPadding: CGFloat = 62
     @State private var palette: [Int: Color] = [:]
+    @State private var trailerPage: Int?
     @State private var position: CGFloat = 0
     @State private var selected: Int? = 0
     @State private var muted = true
@@ -36,7 +38,7 @@ struct SteamCarousel: View {
     // Each repeated block starts at the same color. At the last page,
     // interpolate toward the first cover, including during a reverse swipe.
     private func updateShade(at offset: CGFloat, artworkLoaded: Bool = false) {
-        guard gradient, !games.isEmpty, offset.isFinite else { return }
+        guard trailerPage == nil, gradient, !games.isEmpty, offset.isFinite else { return }
         let page = Int(floor(offset))
         let t = Double(offset - CGFloat(page))
         let left = palette[games[index(page)].id]
@@ -55,6 +57,18 @@ struct SteamCarousel: View {
             withAnimation(.easeInOut(duration: 0.32)) { coverColor = color }
         } else {
             coverColor = color
+        }
+    }
+
+    private func setTrailerShade(_ color: Color?, page: Int) {
+        if let color {
+            guard gradient, dynamicTrailerGradient, resting, selected == page, visible, !paused, !reduceMotion else { return }
+            trailerPage = page
+            let blended = coverColor.mix(with: color, by: 0.65, in: .perceptual)
+            withAnimation(.easeInOut(duration: 0.5)) { coverColor = blended }
+        } else if trailerPage == page {
+            trailerPage = nil
+            updateShade(at: position, artworkLoaded: true)
         }
     }
 
@@ -87,9 +101,10 @@ struct SteamCarousel: View {
                         let game = games[index(page)]
                         let active = page == selected
                         SteamSlide(game: game, top: top, muted: $muted,
-                                   palette: $palette, gradient: gradient, shade: gradient ? coverColor : .black,
+                                   palette: $palette, gradient: gradient, sampleTrailer: gradient && dynamicTrailerGradient, shade: gradient ? coverColor : .black,
                                    allowsParallax: games.count > 1,
-                                   playing: active && resting && visible && scene == .active && !reduceMotion && !paused, openInfo: openInfo, openTrailer: openTrailer, muteTopPadding: muteTopPadding)
+                                   playing: active && resting && visible && scene == .active && !reduceMotion && !paused, openInfo: openInfo, openTrailer: openTrailer, muteTopPadding: muteTopPadding,
+                                   onShade: { setTrailerShade($0, page: page) })
                             .frame(width: geometry.size.width, height: height)
                             .clipped()
                             .id(page)
@@ -138,7 +153,11 @@ struct SteamCarousel: View {
         .onChange(of: palette, initial: true) { _, _ in
             updateShade(at: position, artworkLoaded: true)
         }
+        .onChange(of: dynamicTrailerGradient) { _, enabled in
+            if !enabled, let page = trailerPage { setTrailerShade(nil, page: page) }
+        }
         .onChange(of: gradient) { _, enabled in
+            trailerPage = nil
             if enabled { updateShade(at: position, artworkLoaded: true) }
         }
         .onDisappear { visible = false }
@@ -151,12 +170,14 @@ private struct SteamSlide: View {
     @Binding var muted: Bool
     @Binding var palette: [Int: Color]
     let gradient: Bool
+    let sampleTrailer: Bool
     let shade: Color
     let allowsParallax: Bool
     let playing: Bool
     let openInfo: ((SteamGame) -> Void)?
     let openTrailer: ((URL) -> Void)?
     let muteTopPadding: CGFloat
+    let onShade: (Color?) -> Void
 
     private func showCover(_ image: Image) -> some View {
         image.resizable().interpolation(.high).scaledToFill()
@@ -167,7 +188,7 @@ private struct SteamSlide: View {
             }
     }
 
-    // Sample the already decoded poster once per game, never the video frames.
+    // Sample the already decoded poster once per game for the fallback gradient.
     private static func coverShade(_ image: Image) -> Color {
         let thumbnail = ImageRenderer(content: image.resizable().frame(width: 12, height: 16))
         guard let cg = thumbnail.cgImage else { return .black }
@@ -257,11 +278,12 @@ private struct SteamSlide: View {
                     .overlay { poster }
                     .overlay {
                         if canPreview, let url = trailerURL {
-                            SteamTrailer(url: url, muted: muted, play: ready) { active in
+                            SteamTrailer(url: url, muted: muted, play: ready, onShade: sampleTrailer ? onShade : nil) { active in
                                 trailerPlaying = active
-                                if !active { titleHidden = false }
+                                if !active { titleHidden = false; onShade(nil) }
                             }
                                 .onDisappear {
+                                    onShade(nil)
                                     trailerPlaying = false
                                     titleHidden = false
                                 }

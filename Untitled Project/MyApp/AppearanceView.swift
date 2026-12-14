@@ -2,6 +2,7 @@ import SwiftUI
 
 struct AppearanceView: View {
     @AppStorage("carouselGradient") private var gradient = true
+    @AppStorage("dynamicTrailerGradient") private var dynamicTrailerGradient = true
     @ObservedObject private var manager = AccentColorManager.shared
 
     var body: some View {
@@ -19,16 +20,19 @@ struct AppearanceView: View {
 
             Section {
                 Toggle("Gradient", isOn: $gradient)
+                Toggle("Dynamic Trailer Gradient", isOn: $dynamicTrailerGradient)
+                    .disabled(!gradient)
             } header: {
                 Text("Carousel")
             } footer: {
-                Text("Blend the game’s cover colors into the background on Home.")
+                Text("Use cover colors on Home and Game Info. Turn on Dynamic Trailer Gradient to follow the colors of the playing trailer.")
             }
 
             Section {
                 Button("Reset to Default", role: .destructive) {
                     manager.reset()
                     gradient = true
+                    dynamicTrailerGradient = true
                 }
             }
         }

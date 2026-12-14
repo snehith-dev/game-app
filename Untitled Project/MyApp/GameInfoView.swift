@@ -7,6 +7,8 @@ struct GameInfoView: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("carouselGradient") private var gradient = true
     @State private var shade: Color = .black
+    @State private var cast = GameCastLoader()
+    @State private var castRetry = 0
     @State private var info: GameInfo?
     @State private var retry = 0
     @State private var clip: FullScreenTrailer.Clip?
@@ -76,6 +78,7 @@ struct GameInfoView: View {
         }
         .swipeBack { dismiss() }
         .preferredColorScheme(.dark)
+        .task(id: castRetry) { await cast.load(game) }
         .task(id: retry) {
             let result = await GameInfo.load(game, original: original)
             if !Task.isCancelled { info = result }
@@ -150,6 +153,7 @@ struct GameInfoView: View {
                 fact("Tags", item.tags.prefix(5).joined(separator: " · "))
             }.padding(.horizontal, 20)
         }
+        GameCast(loader: cast) { castRetry += 1 }.id(game.id)
     }
 
     @ViewBuilder

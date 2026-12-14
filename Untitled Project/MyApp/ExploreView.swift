@@ -1,22 +1,34 @@
 import SwiftUI
 
 struct ExploreView: View {
+    var body: some View {
+        NavigationStack {
+            GamingNewsView(query: "")
+                .navigationTitle("Explore")
+        }
+    }
+}
+
+struct TabSearchView: View {
+    let searchNews: Bool
     @State private var query = ""
     private var term: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         NavigationStack {
             Group {
-                if term.isEmpty {
+                if searchNews {
+                    GamingNewsView(query: term)
+                } else if term.isEmpty {
                     ContentUnavailableView("Search games", systemImage: "gamecontroller",
                         description: Text("Find a title on Steam or the Epic Games Store."))
                 } else {
                     GameMatches(query: term).id(term)
                 }
             }
-            .navigationTitle("Explore")
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Search games")
+            .navigationTitle(searchNews ? "Explore" : "Search")
+            .searchable(text: $query, prompt: searchNews ? "Search news" : "Search games")
+            .onChange(of: searchNews) { query = "" }
             .autocorrectionDisabled()
         }
     }

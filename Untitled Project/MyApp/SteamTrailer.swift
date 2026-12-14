@@ -5,12 +5,14 @@ struct SteamTrailer: UIViewRepresentable {
     let url: URL
     let muted: Bool
     let play: Bool
+    var onShade: ((Color) -> Void)? = nil
     let playbackChanged: @MainActor (Bool) -> Void
 
     final class Surface: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var video: AVPlayerLayer { layer as! AVPlayerLayer }
         var playbackChanged: (@MainActor (Bool) -> Void)?
+        let palette = TrailerPalette()
         private var observation: NSKeyValueObservation?
         private var started = false
         private var source: URL?
@@ -37,6 +39,11 @@ struct SteamTrailer: UIViewRepresentable {
                     }
                 }
             }
+            if play, palette.publish != nil, let player = video.player {
+                palette.start(player)
+            } else {
+                palette.stop()
+            }
             if play && !started {
                 started = true
                 video.player?.play()
@@ -60,6 +67,7 @@ struct SteamTrailer: UIViewRepresentable {
             NotificationCenter.default.removeObserver(
                 self, name: AVPlayerItem.didPlayToEndTimeNotification, object: nil
             )
+            palette.stop()
             observation = nil
             video.player?.pause()
             video.player = nil
@@ -71,6 +79,7 @@ struct SteamTrailer: UIViewRepresentable {
     func makeUIView(context: Context) -> Surface { Surface() }
     func updateUIView(_ view: Surface, context: Context) {
         view.playbackChanged = playbackChanged
+        view.palette.publish = onShade
         view.configure(url, muted: muted, play: play)
     }
     static func dismantleUIView(_ view: Surface, coordinator: ()) { view.stop() }
